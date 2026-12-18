@@ -65,7 +65,8 @@ async function loadHealth() {
   const pill = document.getElementById("health-pill");
   try {
     const h = await apiFetch("/api/health");
-    pill.textContent = `AWS ${h.storage_backend.toUpperCase()} · ${h.region}`;
+    const backendLabel = h.storage_backend === "aws" ? "AWS Cloud" : `AWS ${h.storage_backend.toUpperCase()}`;
+    pill.textContent = `${backendLabel} · ${h.region}`;
     state.offlineCached = false;
   } catch (_) {
     pill.textContent = "Cached Offline";

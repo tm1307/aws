@@ -2,6 +2,11 @@
 
 > **Deciding *when* to alert on a 2-leg winter train connection when live train updates go stale in fog, platform transfers vary by mobility, and independent math verification is built in.**
 
+### Try It Live (AWS `ap-southeast-2` HTTPS)
+- **Live App:** https://j8p6j3nqod.execute-api.ap-southeast-2.amazonaws.com/dev/ *(click **Try Demo Trip** or **+ Plan My Trip**)*
+
+<img src="docs/live-demo-qr.svg" alt="Scan to open live FogLine demo" width="160" />
+
 ---
 
 ## 01 · The Problem & 1-Line Alert Rule

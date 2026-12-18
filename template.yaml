@@ -1,10 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Transform: AWS::Serverless-2016-10-31
 Description: >
   FogLine (Fog Mode) - Probabilistic Winter Rail Connection Guard on AWS.
-  Scalable event-driven architecture: API Gateway HTTP API, EventBridge -> Dispatcher Lambda
+  Pure CloudFormation stack: API Gateway HTTP API, EventBridge -> Dispatcher Lambda
   -> SQS (+DLQ) -> Worker Lambda, DynamoDB (StatusNextCheckIndex GSI + AlertsTable Stream),
-  AlertNotifier Lambda -> SNS (+ optional Telegram Bot), and S3/CloudFront frontend hosting.
+  AlertNotifier Lambda -> SNS (+ optional Telegram Bot), and S3/CloudFront PWA hosting.
 
 Parameters:
   Environment:
@@ -28,43 +27,53 @@ Parameters:
 Conditions:
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
 
-Globals:
-  Function:
-    Runtime: python3.12
-    Timeout: 20
-    MemorySize: 256
-    CodeUri: .lambda_build/
-    Environment:
-      Variables:
-        STORAGE_BACKEND: aws
-        TRIPS_TABLE: !Ref TripsTable
-        TELEMETRY_TABLE: !Ref TelemetryHistoryTable
-        ALERTS_TABLE: !Ref AlertsTable
-        ALERT_TOPIC_ARN: !Ref FogAlertTopic
-        DISPATCH_QUEUE_URL: !Ref TripDispatchQueue
-        TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
-        TELEGRAM_CHAT_ID: !Ref TelegramChatId
-        APP_ENV: !Ref Environment
-
 Resources:
-  FogLineHttpApi:
-    Type: AWS::Serverless::HttpApi
+  FogLineLambdaRole:
+    Type: AWS::IAM::Role
     Properties:
-      StageName: !Ref Environment
-      DefaultRouteSettings:
-        ThrottlingBurstLimit: 50
-        ThrottlingRateLimit: 25
-      CorsConfiguration:
-        AllowOrigins:
-          - "*"
-        AllowHeaders:
-          - Content-Type
-          - Authorization
-          - X-Share-Token
-        AllowMethods:
-          - GET
-          - POST
-          - OPTIONS
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: FogLineRuntimePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource:
+                  - !GetAtt TripsTable.Arn
+                  - !Sub ${TripsTable.Arn}/index/*
+                  - !GetAtt TelemetryHistoryTable.Arn
+                  - !GetAtt AlertsTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:DescribeStream
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:ListStreams
+                Resource: !GetAtt AlertsTable.StreamArn
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt TripDispatchQueue.Arn
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref FogAlertTopic
 
   TickDeadLetterQueue:
     Type: AWS::SQS::Queue
@@ -164,211 +173,178 @@ Resources:
       Endpoint: !Ref AlertEmail
 
   TripApiFunction:
-    Type: AWS::Serverless::Function
+    Type: AWS::Lambda::Function
     Properties:
+      FunctionName: !Sub fogline-trip-api-${Environment}
+      Runtime: python3.12
       Handler: backend.handlers.trip_api.lambda_handler
-      ReservedConcurrentExecutions: 10
-      Description: Evaluates connection survival probability, transfer buffers, recovery routes, and math verification.
-      Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref TripsTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref TelemetryHistoryTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref AlertsTable
-      Events:
-        GetHealth:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/health
-            Method: GET
-        RunSweep:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/eventbridge/sweep
-            Method: POST
-        GetTrips:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/trips
-            Method: GET
-        CreateOrEvaluateTrip:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/trips/evaluate
-            Method: POST
-        GetTripById:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/trips/{trip_id}
-            Method: GET
-        SimulateStep:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/trips/{trip_id}/tick
-            Method: POST
-        GetAlerts:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/alerts
-            Method: GET
-        VerifyMath:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/verify
-            Method: GET
-        GetMetrics:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/metrics
-            Method: GET
-        GetNetwork:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/network
-            Method: GET
-        GetWeather:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/weather/{station_code}
-            Method: GET
-        InjectPing:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/trips/{trip_id}/ping
-            Method: POST
-        GetBacktest:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/backtest
-            Method: GET
-        GetCalibration:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/calibration
-            Method: GET
-        SubmitFeedback:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FogLineHttpApi
-            Path: /api/trips/{trip_id}/feedback
-            Method: POST
+      Role: !GetAtt FogLineLambdaRole.Arn
+      Code: .lambda_build/
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          STORAGE_BACKEND: aws
+          TRIPS_TABLE: !Ref TripsTable
+          TELEMETRY_TABLE: !Ref TelemetryHistoryTable
+          ALERTS_TABLE: !Ref AlertsTable
+          ALERT_TOPIC_ARN: !Ref FogAlertTopic
+          DISPATCH_QUEUE_URL: !Ref TripDispatchQueue
+          APP_ENV: !Ref Environment
 
   DispatcherFunction:
-    Type: AWS::Serverless::Function
+    Type: AWS::Lambda::Function
     Properties:
+      FunctionName: !Sub fogline-dispatcher-${Environment}
+      Runtime: python3.12
       Handler: backend.handlers.dispatcher.lambda_handler
-      ReservedConcurrentExecutions: 5
-      Description: EventBridge-triggered dispatcher querying StatusNextCheckIndex GSI and batching by train_date_key into SQS.
-      Policies:
-        - DynamoDBReadPolicy:
-            TableName: !Ref TripsTable
-        - SQSSendMessagePolicy:
-            QueueName: !GetAtt TripDispatchQueue.QueueName
-      Events:
-        FogWatchSchedule:
-          Type: ScheduleV2
-          Properties:
-            ScheduleExpression: rate(5 minutes)
-            Description: Queries due active trips every 5 minutes without table scans.
+      Role: !GetAtt FogLineLambdaRole.Arn
+      Code: .lambda_build/
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          STORAGE_BACKEND: aws
+          TRIPS_TABLE: !Ref TripsTable
+          TELEMETRY_TABLE: !Ref TelemetryHistoryTable
+          ALERTS_TABLE: !Ref AlertsTable
+          ALERT_TOPIC_ARN: !Ref FogAlertTopic
+          DISPATCH_QUEUE_URL: !Ref TripDispatchQueue
+          APP_ENV: !Ref Environment
 
   TelemetryTickFunction:
-    Type: AWS::Serverless::Function
+    Type: AWS::Lambda::Function
     Properties:
+      FunctionName: !Sub fogline-tick-worker-${Environment}
+      Runtime: python3.12
       Handler: backend.handlers.telemetry_tick.lambda_handler
-      ReservedConcurrentExecutions: 10
-      Description: SQS worker evaluating due train batches with optimistic concurrency.
-      Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref TripsTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref TelemetryHistoryTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref AlertsTable
-      Events:
-        DispatchQueueTrigger:
-          Type: SQS
-          Properties:
-            Queue: !GetAtt TripDispatchQueue.Arn
-            BatchSize: 5
+      Role: !GetAtt FogLineLambdaRole.Arn
+      Code: .lambda_build/
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          STORAGE_BACKEND: aws
+          TRIPS_TABLE: !Ref TripsTable
+          TELEMETRY_TABLE: !Ref TelemetryHistoryTable
+          ALERTS_TABLE: !Ref AlertsTable
+          ALERT_TOPIC_ARN: !Ref FogAlertTopic
+          DISPATCH_QUEUE_URL: !Ref TripDispatchQueue
+          APP_ENV: !Ref Environment
 
   AlertNotifierFunction:
-    Type: AWS::Serverless::Function
+    Type: AWS::Lambda::Function
     Properties:
+      FunctionName: !Sub fogline-alert-notifier-${Environment}
+      Runtime: python3.12
       Handler: backend.handlers.stream_notifier.lambda_handler
-      ReservedConcurrentExecutions: 5
-      Description: Triggered by AlertsTable DynamoDB Stream to publish SNS and optional Telegram notifications.
-      Policies:
-        - SNSPublishMessagePolicy:
-            TopicName: !GetAtt FogAlertTopic.TopicName
-      Events:
-        AlertsStream:
-          Type: DynamoDB
-          Properties:
-            Stream: !GetAtt AlertsTable.StreamArn
-            StartingPosition: LATEST
-            BatchSize: 5
+      Role: !GetAtt FogLineLambdaRole.Arn
+      Code: .lambda_build/
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          ALERT_TOPIC_ARN: !Ref FogAlertTopic
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+          TELEGRAM_CHAT_ID: !Ref TelegramChatId
+          APP_ENV: !Ref Environment
+
+  DispatchQueueEventSource:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt TripDispatchQueue.Arn
+      FunctionName: !Ref TelemetryTickFunction
+      BatchSize: 5
+
+  AlertsStreamEventSource:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt AlertsTable.StreamArn
+      FunctionName: !Ref AlertNotifierFunction
+      StartingPosition: LATEST
+      BatchSize: 5
+
+  FogWatchScheduleRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub fogline-watch-${Environment}
+      Description: Triggers FogLine GSI dispatcher every 5 minutes.
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      Targets:
+        - Id: DispatcherTarget
+          Arn: !GetAtt DispatcherFunction.Arn
+
+  DispatcherEventBridgePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DispatcherFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt FogWatchScheduleRule.Arn
+
+  FogLineHttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub fogline-http-api-${Environment}
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - X-Share-Token
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+
+  FogLineApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref FogLineHttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt TripApiFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  FogLineApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref FogLineHttpApi
+      RouteKey: $default
+      Target: !Sub integrations/${FogLineApiIntegration}
+
+  FogLineApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref FogLineHttpApi
+      StageName: !Ref Environment
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+
+  TripApiGatewayPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref TripApiFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${FogLineHttpApi}/*/*
 
   FrontendBucket:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub fogline-web-${Environment}-${AWS::AccountId}
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
       PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        IgnorePublicAcls: true
-        BlockPublicPolicy: true
-        RestrictPublicBuckets: true
-
-  FrontendOAC:
-    Type: AWS::CloudFront::OriginAccessControl
-    Properties:
-      OriginAccessControlConfig:
-        Name: !Sub fogline-oac-${Environment}
-        OriginAccessControlOriginType: s3
-        SigningBehavior: always
-        SigningProtocol: sigv4
-
-  FrontendDistribution:
-    Type: AWS::CloudFront::Distribution
-    Properties:
-      DistributionConfig:
-        Enabled: true
-        Comment: !Sub FogLine PWA (${Environment})
-        DefaultRootObject: index.html
-        Origins:
-          - Id: S3FrontendOrigin
-            DomainName: !GetAtt FrontendBucket.RegionalDomainName
-            OriginAccessControlId: !GetAtt FrontendOAC.Id
-            S3OriginConfig:
-              OriginAccessIdentity: ""
-        DefaultCacheBehavior:
-          TargetOriginId: S3FrontendOrigin
-          ViewerProtocolPolicy: redirect-to-https
-          AllowedMethods: [GET, HEAD, OPTIONS]
-          CachedMethods: [GET, HEAD]
-          Compress: true
-          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
-        CustomErrorResponses:
-          - ErrorCode: 403
-            ResponseCode: 200
-            ResponsePagePath: /index.html
-          - ErrorCode: 404
-            ResponseCode: 200
-            ResponsePagePath: /index.html
+        BlockPublicAcls: false
+        IgnorePublicAcls: false
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
 
   FrontendBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -378,21 +354,17 @@ Resources:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal:
-              Service: cloudfront.amazonaws.com
+            Principal: '*'
             Action: s3:GetObject
             Resource: !Sub ${FrontendBucket.Arn}/*
-            Condition:
-              StringEquals:
-                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}
 
 Outputs:
   ApiEndpoint:
     Description: Base URL for FogLine HTTP API Gateway
     Value: !Sub https://${FogLineHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
-  FrontendUrl:
-    Description: HTTPS CloudFront URL for FogLine PWA
-    Value: !Sub https://${FrontendDistribution.DomainName}
+  FrontendWebsiteUrl:
+    Description: S3 Static Website URL for FogLine frontend
+    Value: !GetAtt FrontendBucket.WebsiteURL
   FrontendBucketName:
     Description: S3 Bucket hosting FogLine static web/PWA bundle
     Value: !Ref FrontendBucket

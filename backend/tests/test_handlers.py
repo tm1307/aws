@@ -150,6 +150,25 @@ class HandlerTests(unittest.TestCase):
         )
         self.assertEqual(api_sweep["statusCode"], 200)
 
+        cfg = trip_api(
+            {
+                "rawPath": "/dev/config.json",
+                "requestContext": {"stage": "dev", "http": {"method": "GET"}},
+            },
+            store=self.store,
+        )
+        self.assertEqual(cfg["statusCode"], 200)
+        self.assertEqual(json.loads(cfg["body"])["apiBase"], "/dev")
+
+        redir = trip_api(
+            {
+                "rawPath": "/dev",
+                "requestContext": {"stage": "dev", "http": {"method": "GET"}},
+            },
+            store=self.store,
+        )
+        self.assertEqual(redir["statusCode"], 302)
+
     def test_cedar_guardrails_and_strands_briefing(self) -> None:
         from backend.core.cedar_guardrails import CedarGuardrailEngine
 

@@ -266,6 +266,32 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
     if method == "OPTIONS":
         return json_response(200, {"ok": True})
 
+    if method in ("GET", "HEAD") and not path.startswith("/api/"):
+        import mimetypes
+        from pathlib import Path
+
+        stage = (event.get("requestContext") or {}).get("stage")
+        raw_path = event.get("rawPath") or "/"
+        if stage and stage != "$default" and raw_path == f"/{stage}":
+            return {
+                "statusCode": 302,
+                "headers": {"Location": f"/{stage}/"},
+                "body": "",
+            }
+        rel = path.lstrip("/") or "index.html"
+        if rel == "config.json":
+            api_base = f"/{stage}" if stage and stage != "$default" else ""
+            return json_response(200, {"apiBase": api_base})
+        frontend_dir = (Path(__file__).resolve().parent.parent.parent / "frontend").resolve()
+        target = (frontend_dir / rel).resolve()
+        if str(target).startswith(str(frontend_dir)) and target.is_file():
+            ctype, _ = mimetypes.guess_type(str(target))
+            return {
+                "statusCode": 200,
+                "headers": {"Content-Type": ctype or "application/octet-stream"},
+                "body": "" if method == "HEAD" else target.read_text(encoding="utf-8"),
+            }
+
     if method == "GET" and path.rstrip("/") == "/api/health":
         import os
 
