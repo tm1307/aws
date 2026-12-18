@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hmac
 import math
+import os
 import random
 import secrets
 import time
@@ -129,6 +131,15 @@ def _sync_particle_filter(
     return pf.to_state(), diag, samples
 
 
+def _is_demo_authorized(event: Dict[str, Any]) -> bool:
+    expected = os.environ.get("DEMO_DISPATCH_KEY", "")
+    if not expected:
+        return True
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    provided = str(headers.get("x-demo-key", ""))
+    return bool(provided) and hmac.compare_digest(provided, expected)
+
+
 def _evaluate_and_persist(
     store: Any,
     trip: Dict[str, Any],
@@ -137,6 +148,7 @@ def _evaluate_and_persist(
     bypass_cooldown: bool = False,
     observed_km: Optional[float] = None,
     advance_dt_min: Optional[float] = None,
+    allow_external_notify: bool = True,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     now_epoch = time.time()
@@ -181,8 +193,10 @@ def _evaluate_and_persist(
     alert_record = None
     if assessment["should_send_alert"] and cedar_decision["decision"] == "ALLOW":
         trip["_last_cedar_policies"] = cedar_decision["determining_policies"]
+        trip["_notify_external"] = allow_external_notify
         alert_record = store.publish_alert(trip, assessment, source=source)
         trip.pop("_last_cedar_policies", None)
+        trip.pop("_notify_external", None)
         trip["last_alert_state"] = assessment["decision_state"]
         trip["last_alert_epoch"] = now_epoch
         trip["consecutive_safe_ticks"] = 0
@@ -410,6 +424,7 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
         obs_km = cleaned.pop("observed_km", None)
         adv_dt = cleaned.pop("advance_dt_min", None)
         trip_id = body.get("trip_id")
+        demo_auth = _is_demo_authorized(event)
 
         for attempt in range(3):
             existing = store.get_trip(trip_id) if trip_id else None
@@ -431,13 +446,13 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
                 trip = {**existing, **cleaned}
                 if incoming_ts is not None:
                     trip["last_event_ts"] = incoming_ts
-                if body.get("reset_alert_state"):
+                if demo_auth and body.get("reset_alert_state"):
                     trip["last_alert_state"] = None
                     trip["last_alert_epoch"] = 0.0
                     trip["consecutive_safe_ticks"] = 0
                 expected_ver = int(existing.get("version", 1))
                 source = str(body.get("source", "LIVE_SIMULATOR"))[:60]
-                bypass_cd = bool(body.get("bypass_cooldown", False))
+                bypass_cd = demo_auth and bool(body.get("bypass_cooldown", False))
             else:
                 base = dict(CORRIDOR_PRESETS["delhi_kanpur_fog"])
                 new_id = f"trip-{secrets.token_hex(6)}"
@@ -469,6 +484,7 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
                     bypass_cooldown=bypass_cd,
                     observed_km=obs_km,
                     advance_dt_min=adv_dt,
+                    allow_external_notify=demo_auth,
                 )
                 store.save_processed_event(event_id, result)
                 return json_response(200, {**result, "duplicate_suppressed": False})
@@ -549,6 +565,7 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
                     bypass_cooldown=bypass_cd,
                     observed_km=obs_arg,
                     advance_dt_min=adv_arg,
+                    allow_external_notify=_is_demo_authorized(event),
                 )
                 return json_response(200, result)
             except ConflictError:

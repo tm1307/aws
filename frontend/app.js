@@ -1,8 +1,15 @@
 const params = new URLSearchParams(window.location.search);
 const CACHE_KEY = "fogline_cached_state_v1";
+if (params.has("demo_key")) {
+  sessionStorage.setItem("fogline_demo_key", params.get("demo_key") || "");
+  params.delete("demo_key");
+  const cleanQs = params.toString();
+  window.history.replaceState({}, "", `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ""}`);
+}
 
 const state = {
   apiBase: localStorage.getItem("fogline_api_base") || "",
+  demoKey: sessionStorage.getItem("fogline_demo_key") || "",
   trips: [],
   escalationSteps: [],
   selectedTripId: params.get("trip") || null,
@@ -26,8 +33,10 @@ function escapeHtml(raw) {
 }
 
 async function apiFetch(path, options = {}) {
+  const hdrs = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (state.demoKey) hdrs["X-Demo-Key"] = state.demoKey;
   const res = await fetch(apiUrl(path), {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    headers: hdrs,
     ...options,
   });
   const data = await res.json();
@@ -507,13 +516,14 @@ async function loadBacktestAndCalibration() {
   try {
     const [bt, cal] = await Promise.all([apiFetch("/api/backtest"), apiFetch("/api/calibration")]);
     document.getElementById("backtest-label").textContent = bt.dataset_label || "Synthetic fog-day replay";
+    const t = bt.tuned_heuristic || bt.naive;
     document.getElementById("backtest-body").innerHTML = `
       <table class="verify-table">
-        <thead><tr><th>Metric</th><th>Naive (delay &ge; buffer)</th><th>FogLine</th></tr></thead>
+        <thead><tr><th>Metric</th><th>Naive (&ge; buffer)</th><th>Tuned (&ge; buffer-15m)</th><th>FogLine</th></tr></thead>
         <tbody>
-          <tr><td>Missed warned in time</td><td>${bt.naive.warned_in_time}/${bt.missed_connections} (${bt.naive.warned_in_time_pct}%)</td><td><strong>${bt.fogline.warned_in_time}/${bt.missed_connections} (${bt.fogline.warned_in_time_pct}%)</strong></td></tr>
-          <tr><td>False alarms</td><td>${bt.naive.false_alarms}/${bt.caught_connections}</td><td>${bt.fogline.false_alarms}/${bt.caught_connections}</td></tr>
-          <tr><td>Avg warning lead time</td><td>${bt.naive.avg_lead_min} min</td><td><strong>${bt.fogline.avg_lead_min} min (+${bt.lead_time_gain_min}m earlier)</strong></td></tr>
+          <tr><td>Missed warned in time</td><td>${bt.naive.warned_in_time}/${bt.missed_connections} (${bt.naive.warned_in_time_pct}%)</td><td>${t.warned_in_time}/${bt.missed_connections} (${t.warned_in_time_pct}%)</td><td><strong>${bt.fogline.warned_in_time}/${bt.missed_connections} (${bt.fogline.warned_in_time_pct}%)</strong></td></tr>
+          <tr><td>False alarms</td><td>${bt.naive.false_alarms}/${bt.caught_connections}</td><td>${t.false_alarms}/${bt.caught_connections}</td><td>${bt.fogline.false_alarms}/${bt.caught_connections}</td></tr>
+          <tr><td>Avg warning lead</td><td>${bt.naive.avg_lead_min}m</td><td>${t.avg_lead_min}m</td><td><strong>${bt.fogline.avg_lead_min}m (+${bt.lead_time_gain_vs_tuned_min ?? bt.lead_time_gain_min}m)</strong></td></tr>
         </tbody>
       </table>
     `;

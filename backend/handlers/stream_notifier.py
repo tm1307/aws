@@ -44,12 +44,17 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
     records = event.get("Records", [])
     sent_sns = 0
     sent_tg = 0
+    skipped_public = 0
     errors: List[str] = []
 
     for rec in records:
         if rec.get("eventName") != "INSERT":
             continue
         img = rec.get("dynamodb", {}).get("NewImage", {})
+        notify_ext = img.get("notify_external")
+        if notify_ext is not None and notify_ext.get("BOOL") is False:
+            skipped_public += 1
+            continue
         message = _ddb_str(img.get("message", {}))
         decision_state = _ddb_str(img.get("decision_state", {}), "ALERT")
         junction = _ddb_str(img.get("junction", {}), "Junction")
@@ -70,4 +75,4 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
         if _send_telegram(message):
             sent_tg += 1
 
-    return {"status": "ok", "sns_published": sent_sns, "telegram_sent": sent_tg, "errors": errors}
+    return {"status": "ok", "sns_published": sent_sns, "telegram_sent": sent_tg, "skipped_public": skipped_public, "errors": errors}

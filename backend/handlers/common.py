@@ -9,7 +9,7 @@ from typing import Any, Dict
 CORS_HEADERS = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Share-Token",
+    "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Share-Token,X-Demo-Key",
     "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
 }
 

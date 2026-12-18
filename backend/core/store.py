@@ -283,6 +283,7 @@ class LocalStore:
             "decision_state": assessment["decision_state"],
             "catch_pct": assessment["catch_pct"],
             "cedar_policies": trip.get("_last_cedar_policies", []),
+            "notify_external": bool(trip.get("_notify_external", True)),
             "message": message,
         }
         with self._conn() as conn:
@@ -434,6 +435,7 @@ class AwsStore:
             "cedar_policies": trip.get("_last_cedar_policies", []),
             "junction": trip.get("junction", ""),
             "message": message,
+            "notify_external": bool(trip.get("_notify_external", True)),
             "ttl": int(time.time()) + 86400 * 7,
         }
         self.alerts_table.put_item(Item=_to_dynamo(record))

@@ -21,14 +21,17 @@ def run_fog_day_backtest(num_trips: int = 60, seed: int = 2026) -> Dict[str, Any
     rng = random.Random(seed)
 
     naive_warned_in_time = 0
+    tuned_warned_in_time = 0
     fogline_warned_in_time = 0
     missed_total = 0
 
     naive_false_alarms = 0
+    tuned_false_alarms = 0
     fogline_false_alarms = 0
     caught_total = 0
 
     naive_leads: List[float] = []
+    tuned_leads: List[float] = []
     fogline_leads: List[float] = []
 
     platform_choices = ["same_platform", "adjacent_footbridge", "multi_track_overbridge", "cross_concourse"]
@@ -60,6 +63,7 @@ def run_fog_day_backtest(num_trips: int = 60, seed: int = 2026) -> Dict[str, Any
         reported_delay = initial_delay
         last_ping_t = -90.0
         naive_alert_lead: float | None = None
+        tuned_alert_lead: float | None = None
         fogline_alert_lead: float | None = None
 
         # Patchier GPS in denser fog (probability of getting a telemetry update on a tick)
@@ -76,6 +80,9 @@ def run_fog_day_backtest(num_trips: int = 60, seed: int = 2026) -> Dict[str, Any
 
             if naive_alert_lead is None and reported_delay >= layover:
                 naive_alert_lead = lead_before_cutoff
+
+            if tuned_alert_lead is None and reported_delay >= max(0.0, layover - 15.0):
+                tuned_alert_lead = lead_before_cutoff
 
             if fogline_alert_lead is None:
                 res = evaluate_connection(
@@ -95,6 +102,11 @@ def run_fog_day_backtest(num_trips: int = 60, seed: int = 2026) -> Dict[str, Any
             if naive_alert_lead is not None:
                 naive_leads.append(naive_alert_lead)
 
+            if tuned_alert_lead is not None and tuned_alert_lead >= 10.0:
+                tuned_warned_in_time += 1
+            if tuned_alert_lead is not None:
+                tuned_leads.append(tuned_alert_lead)
+
             if fogline_alert_lead is not None and fogline_alert_lead >= 10.0:
                 fogline_warned_in_time += 1
             if fogline_alert_lead is not None:
@@ -102,23 +114,33 @@ def run_fog_day_backtest(num_trips: int = 60, seed: int = 2026) -> Dict[str, Any
         else:
             if naive_alert_lead is not None:
                 naive_false_alarms += 1
+            if tuned_alert_lead is not None:
+                tuned_false_alarms += 1
             if fogline_alert_lead is not None:
                 fogline_false_alarms += 1
 
     naive_avg_lead = round(sum(naive_leads) / len(naive_leads), 1) if naive_leads else 0.0
+    tuned_avg_lead = round(sum(tuned_leads) / len(tuned_leads), 1) if tuned_leads else 0.0
     fogline_avg_lead = round(sum(fogline_leads) / len(fogline_leads), 1) if fogline_leads else 0.0
 
     return {
-        "dataset_label": f"Synthetic North-India winter fog-day replay ({num_trips} two-leg trips, seed={seed})",
+        "dataset_label": f"Synthetic fog-day cohort (seed={seed}, {num_trips} trips, not real railway data)",
         "total_trips": num_trips,
         "missed_connections": missed_total,
         "caught_connections": caught_total,
         "naive": {
-            "rule": "Alert when reported_delay >= scheduled_layover",
+            "rule": "Alert when reported_delay >= buffer",
             "warned_in_time": naive_warned_in_time,
             "warned_in_time_pct": round(100.0 * naive_warned_in_time / max(1, missed_total)),
             "false_alarms": naive_false_alarms,
             "avg_lead_min": naive_avg_lead,
+        },
+        "tuned_heuristic": {
+            "rule": "Alert when reported_delay >= buffer - 15m",
+            "warned_in_time": tuned_warned_in_time,
+            "warned_in_time_pct": round(100.0 * tuned_warned_in_time / max(1, missed_total)),
+            "false_alarms": tuned_false_alarms,
+            "avg_lead_min": tuned_avg_lead,
         },
         "fogline": {
             "rule": "Alert when P(miss) > 1/(1+R) accounting for staleness & transfer",
@@ -128,6 +150,7 @@ def run_fog_day_backtest(num_trips: int = 60, seed: int = 2026) -> Dict[str, Any
             "avg_lead_min": fogline_avg_lead,
         },
         "lead_time_gain_min": round(fogline_avg_lead - naive_avg_lead, 1),
+        "lead_time_gain_vs_tuned_min": round(fogline_avg_lead - tuned_avg_lead, 1),
     }
 
 

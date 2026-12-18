@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Dict, List
 
 from backend.core.store import ConflictError, get_store
@@ -43,6 +44,10 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
                     source="SQS_WORKER_TICK" if "Records" in event else "EVENTBRIDGE_SCHEDULE",
                     expected_version=expected_ver,
                     advance_dt_min=delta_min,
+                    allow_external_notify=(
+                        not os.environ.get("DEMO_DISPATCH_KEY")
+                        or os.environ.get("ALLOW_SCHEDULED_ALERTS", "false").lower() == "true"
+                    ),
                 )
                 if result["alert"] is not None:
                     alerts_sent += 1

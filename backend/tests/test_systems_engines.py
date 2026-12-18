@@ -138,12 +138,50 @@ class SystemsEngineTests(unittest.TestCase):
             mock_sns.publish.assert_called_once()
 
     def test_backtest_and_one_tap_feedback_calibration(self) -> None:
+        from unittest.mock import MagicMock, patch
+        from backend.handlers.stream_notifier import lambda_handler as stream_handler
+
         with tempfile.TemporaryDirectory() as tmp:
             store = LocalStore(data_dir=Path(tmp))
             bt = json.loads(trip_api({"rawPath": "/api/backtest", "requestContext": {"http": {"method": "GET"}}}, store=store)["body"])
             self.assertEqual(bt["total_trips"], 60)
-            self.assertGreater(bt["fogline"]["warned_in_time"], bt["naive"]["warned_in_time"])
-            self.assertGreater(bt["lead_time_gain_min"], 0.0)
+            self.assertIn("tuned_heuristic", bt)
+            self.assertGreater(bt["fogline"]["warned_in_time"], bt["tuned_heuristic"]["warned_in_time"])
+            self.assertLessEqual(bt["fogline"]["false_alarms"], bt["tuned_heuristic"]["false_alarms"])
+            self.assertGreater(bt["lead_time_gain_vs_tuned_min"], 0.0)
+
+            with patch.dict("os.environ", {"DEMO_DISPATCH_KEY": "secret-demo-key"}):
+                pub_eval = trip_api(
+                    {
+                        "rawPath": "/api/trips/evaluate",
+                        "requestContext": {"http": {"method": "POST"}},
+                        "body": json.dumps({"reported_delay_min": 42, "ping_age_min": 35, "visibility_m": 65}),
+                    },
+                    store=store,
+                )
+                self.assertEqual(pub_eval["statusCode"], 200)
+                self.assertFalse(json.loads(pub_eval["body"])["alert"]["notify_external"])
+
+            mock_sns = MagicMock()
+            with patch("backend.handlers.stream_notifier._get_sns_client", return_value=mock_sns), \
+                 patch.dict("os.environ", {"ALERT_TOPIC_ARN": "arn:aws:sns:ap-southeast-2:000000000000:fogline"}):
+                blocked = stream_handler(
+                    {
+                        "Records": [
+                            {
+                                "eventName": "INSERT",
+                                "dynamodb": {
+                                    "NewImage": {
+                                        "message": {"S": "Public test"},
+                                        "notify_external": {"BOOL": False},
+                                    }
+                                },
+                            }
+                        ]
+                    }
+                )
+                self.assertEqual(blocked["skipped_public"], 1)
+                mock_sns.publish.assert_not_called()
 
             bad_fb = trip_api(
                 {

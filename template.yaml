@@ -295,6 +295,7 @@ Resources:
           - Content-Type
           - Authorization
           - X-Share-Token
+          - X-Demo-Key
         AllowMethods:
           - GET
           - POST
