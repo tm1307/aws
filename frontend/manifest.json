@@ -1,0 +1,9 @@
+{
+  "name": "FogLine — Winter Rail Connection Guard",
+  "short_name": "FogLine",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1117",
+  "theme_color": "#ff9900",
+  "description": "Probabilistic winter rail connection advisor for patchy fog updates and variable platform transfers."
+}

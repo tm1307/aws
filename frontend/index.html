@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#ff9900" />
+  <title>FogLine · Winter Rail Connection Guard</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">F</div>
+      <div>
+        <div class="brand-row">
+          <h1>FogLine</h1>
+          <span class="tag-aws">Built on AWS</span>
+        </div>
+        <p class="subtitle">Fog in North India, snow in Europe, any 2-leg trip &middot; Pluggable train feed (GTFS-realtime ready)</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <span class="status-pill" id="health-pill">Connecting...</span>
+      <div class="mode-switch" role="group" aria-label="View Mode">
+        <button class="mode-btn active" id="mode-traveler-btn">Traveler View</button>
+        <button class="mode-btn" id="mode-demo-btn">Demo &amp; How It Works</button>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="api-config-btn">API Endpoint</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="trip-bar">
+      <div class="trip-pills" id="trip-pills"></div>
+      <div class="trip-bar-actions">
+        <button class="btn btn-frost btn-sm" id="try-demo-btn">Try Demo Trip</button>
+        <button class="btn btn-aws btn-sm" id="open-wizard-btn">+ Plan My Trip (3 Steps)</button>
+      </div>
+    </section>
+
+    <section class="traveler-card" id="hero-card">
+      <div class="hero-top">
+        <div class="hero-status-chip" id="hero-status-chip">
+          <span id="hero-icon" aria-hidden="true">●</span>
+          <span id="hero-status-text">CHECKING CONNECTION</span>
+        </div>
+        <div class="hero-badges">
+          <span class="staleness-pill" id="staleness-pill">Last update —</span>
+          <span class="deadline-pill" id="deadline-pill">Decide within —</span>
+        </div>
+      </div>
+
+      <h2 class="hero-headline" id="hero-headline">Loading your winter rail connection...</h2>
+      <p class="hero-subline" id="hero-subline"></p>
+
+      <div class="hook-strip" id="hook-strip">
+        <div class="hook-box hook-naive">
+          <span class="hook-label">Standard Rail Tracker (Naive)</span>
+          <strong id="hook-naive-text">Checking buffer...</strong>
+        </div>
+        <div class="hook-box hook-fogline">
+          <span class="hook-label">FogLine (Fog + Stale GPS + Transfer)</span>
+          <strong id="hook-fogline-text">Calculating survival...</strong>
+        </div>
+      </div>
+
+      <div class="action-buttons">
+        <button class="btn btn-aws" id="speak-en-btn">&#128266; Hear Alert (EN)</button>
+        <button class="btn btn-frost" id="speak-hi-btn">&#128266; हिंदी में सुनें (HI)</button>
+        <button class="btn btn-ghost" id="whatsapp-btn">&#128172; Copy WhatsApp Update</button>
+        <button class="btn btn-ghost" id="share-btn">&#128279; Share Link</button>
+      </div>
+
+      <div class="timeline-card">
+        <div class="timeline-head">
+          <strong>Journey Timeline</strong>
+          <span class="muted" id="timeline-summary"></span>
+        </div>
+        <svg id="timeline-svg" viewBox="0 0 720 118" preserveAspectRatio="none"></svg>
+      </div>
+
+      <div class="traveler-bottom">
+        <div class="sensitivity-card">
+          <div class="sens-head">
+            <strong>Alert Preference</strong>
+            <span class="muted" id="sens-label">Balanced (threshold: 22% miss risk)</span>
+          </div>
+          <div class="sens-slider-row">
+            <span>Fewer alerts</span>
+            <input type="range" id="in-regret" min="1.5" max="6.0" step="0.5" value="3.5" aria-label="Alert sensitivity" />
+            <span>Warn earlier</span>
+          </div>
+          <p class="sens-explain" id="sens-explain">Rule: Alert when P(miss) &gt; 1 / (1 + cost ratio). Default 3.5:1 alerts above 22% miss risk.</p>
+        </div>
+
+        <div class="recovery-grid" id="recovery-grid"></div>
+      </div>
+
+      <div class="feedback-bar" id="feedback-bar">
+        <div class="feedback-left">
+          <strong>After your trip: Did you make this connection?</strong>
+          <span class="muted" id="feedback-status">Stored in DynamoDB to calibrate future alerts.</span>
+        </div>
+        <div class="feedback-actions">
+          <button class="btn btn-sm btn-ghost" id="fb-yes-btn">&#10003; Yes, caught it</button>
+          <button class="btn btn-sm btn-ghost" id="fb-no-btn">&#10005; No, missed it</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="demo-drawer hidden" id="demo-drawer">
+      <div class="drawer-head">
+        <div>
+          <h2>Demo Controls &amp; AWS Architecture</h2>
+          <p class="muted">Real weather via Open-Meteo + pluggable train-feed adapter (deterministic simulation here; crowd/GTFS-realtime in production).</p>
+        </div>
+        <div class="drawer-actions">
+          <button class="btn btn-aws btn-sm" id="replay-btn">Play Fog-Day Replay</button>
+          <button class="btn btn-frost btn-sm" id="weather-btn">Sync Live Weather</button>
+          <button class="btn btn-ghost btn-sm" id="blackout-btn">+10m GPS Blackout</button>
+          <button class="btn btn-ghost btn-sm" id="ping-btn">Inject Block Ping</button>
+          <button class="btn btn-ghost btn-sm" id="sweep-btn">Run EventBridge Sweep</button>
+        </div>
+      </div>
+
+      <div class="replay-bar hidden" id="replay-bar">
+        <span id="replay-step-label">Replaying...</span>
+      </div>
+
+      <div class="aws-pipeline">
+        <div class="pipe-node" id="pipe-eb">
+          <strong>EventBridge (5m)</strong>
+          <span id="pipe-eb-val">Queries GSI</span>
+        </div>
+        <div class="pipe-arrow">&#8594;</div>
+        <div class="pipe-node" id="pipe-sqs">
+          <strong>Dispatcher &rarr; SQS</strong>
+          <span id="pipe-sqs-val">Batched by Train+Date</span>
+        </div>
+        <div class="pipe-arrow">&#8594;</div>
+        <div class="pipe-node" id="pipe-lambda">
+          <strong>Worker Lambda</strong>
+          <span id="pipe-lambda-val">Filter + Quadrature</span>
+        </div>
+        <div class="pipe-arrow">&#8594;</div>
+        <div class="pipe-node" id="pipe-ddb">
+          <strong>AWS Cedar + DynamoDB</strong>
+          <span id="pipe-ddb-val">Cedar decides if alert fires</span>
+        </div>
+        <div class="pipe-arrow">&#8594;</div>
+        <div class="pipe-node" id="pipe-sns">
+          <strong>Strands + SNS / Telegram</strong>
+          <span id="pipe-sns-val">Strands writes EN+HI brief</span>
+        </div>
+      </div>
+
+      <div class="demo-grid">
+        <div class="subcard">
+          <h3>How We Track When GPS Drops (10s View)</h3>
+          <p class="muted" id="pf-meta">Particle filter tracks speed under fog ceiling.</p>
+          <svg id="corridor-svg" viewBox="0 0 680 86" preserveAspectRatio="none"></svg>
+          <div class="sensitivity-note" id="sensitivity-note"></div>
+        </div>
+
+        <div class="subcard">
+          <h3>Fault &amp; Telemetry Controls</h3>
+          <div class="fault-grid">
+            <label>Leg 1 Delay: <strong id="v-delay">20 min</strong>
+              <input type="range" id="in-delay" min="0" max="90" value="20" />
+            </label>
+            <label>Ping Staleness: <strong id="v-age">38 min old</strong>
+              <input type="range" id="in-age" min="0" max="90" value="38" />
+            </label>
+            <label>Fog Visibility: <strong id="v-vis">80 m</strong>
+              <input type="range" id="in-vis" min="20" max="5000" step="5" value="80" />
+            </label>
+            <label>Layover: <strong id="v-layover">42 min</strong>
+              <input type="range" id="in-layover" min="0" max="120" value="42" />
+            </label>
+            <label>Platform Change
+              <select id="in-platform">
+                <option value="same_platform">Same Platform (~3m)</option>
+                <option value="adjacent_footbridge">Adjacent Footbridge (~7m)</option>
+                <option value="multi_track_overbridge">Multi-Track Overbridge (~12m)</option>
+                <option value="cross_concourse">Cross-Concourse (~16m)</option>
+              </select>
+            </label>
+            <label>Mobility
+              <select id="in-mobility">
+                <option value="solo_light">Solo Light (1.0x)</option>
+                <option value="family_luggage">Family + Bags (1.4x)</option>
+                <option value="senior_accessible">Senior / Accessible (1.8x)</option>
+              </select>
+            </label>
+            <label>Leg 2 Status
+              <select id="in-leg2-status">
+                <option value="ON_TIME">On Time</option>
+                <option value="DELAYED">Delayed</option>
+                <option value="CANCELLED">Cancelled</option>
+              </select>
+            </label>
+            <label>Leg 2 Delay: <strong id="v-leg2-delay">0 min</strong>
+              <input type="range" id="in-leg2-delay" min="0" max="90" value="0" />
+            </label>
+          </div>
+        </div>
+
+        <div class="subcard span-2">
+          <div class="head-to-head-grid">
+            <div>
+              <h3>Naive Rule vs. FogLine (60-Trip Synthetic Fog-Day Replay)</h3>
+              <p class="muted" id="backtest-label">Honest synthetic winter fog-day replay comparing delay &gt; buffer vs. FogLine.</p>
+              <div id="backtest-body" class="audit-box">Loading replay comparison...</div>
+            </div>
+            <div>
+              <h3>Observed Outcome Calibration ("Did You Make It?" Loop)</h3>
+              <p class="muted" id="calibration-label">Predicted catch probability vs. observed outcomes (synthetic baseline + live taps).</p>
+              <div id="calibration-body" class="audit-box">Loading calibration...</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <div class="card-head-inline">
+            <h3>SNS Alert Dispatch Log</h3>
+            <span class="muted" id="alert-count">0 dispatched</span>
+          </div>
+          <div class="alert-list" id="alert-list"></div>
+        </div>
+
+        <div class="subcard">
+          <div class="card-head-inline">
+            <h3>Math Verification &amp; Pipeline Metrics</h3>
+            <button class="btn btn-xs btn-aws" id="refresh-audit-btn">Run Check</button>
+          </div>
+          <p class="muted">Verifies Simpson quadrature against independent Monte Carlo of our calibrated simulation parameters (not empirical NTES calibration).</p>
+          <div id="verify-body" class="audit-box">Click "Run Check" to execute 25,000-sample verification.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="wizard-dialog" class="modal">
+    <form id="wizard-form">
+      <h3>Plan Your Winter Connection (<span id="wiz-step-num">Step 1 of 3</span>)</h3>
+      <datalist id="train-suggestions">
+        <option value="12004 Shatabdi Express">
+        <option value="12951 Mumbai Rajdhani">
+        <option value="12057 Jan Shatabdi">
+        <option value="12339 Coalfield Express">
+        <option value="12417 Prayagraj Express">
+      </datalist>
+      <datalist id="station-suggestions">
+        <option value="Kanpur Central (CNB)">
+        <option value="Chandigarh (CDG)">
+        <option value="Asansol Jn (ASN)">
+        <option value="Mathura Jn (MTJ)">
+        <option value="New Delhi (NDLS)">
+      </datalist>
+
+      <div class="wiz-step" id="wiz-step-1">
+        <label>1. First Train (Leg 1)
+          <input type="text" id="w-leg1" list="train-suggestions" placeholder="e.g. 12004 Shatabdi Express" required />
+        </label>
+        <label>Transfer Junction Station
+          <input type="text" id="w-junction" list="station-suggestions" placeholder="e.g. Kanpur Central (CNB)" required />
+        </label>
+      </div>
+
+      <div class="wiz-step hidden" id="wiz-step-2">
+        <label>2. Connecting Train (Leg 2)
+          <input type="text" id="w-leg2" placeholder="e.g. 12180 Agra-Lucknow Intercity" required />
+        </label>
+        <label>Scheduled Transfer Layover (minutes)
+          <input type="number" id="w-layover" value="40" min="5" max="720" required />
+        </label>
+      </div>
+
+      <div class="wiz-step hidden" id="wiz-step-3">
+        <label>3. Who's Traveling?
+          <select id="w-mobility">
+            <option value="solo_light">Solo with light bag</option>
+            <option value="family_luggage">Family with winter luggage</option>
+            <option value="senior_accessible">Senior traveler / wheelchair lift</option>
+          </select>
+        </label>
+        <label>Platform Change
+          <select id="w-platform">
+            <option value="same_platform">Same platform</option>
+            <option value="adjacent_footbridge" selected>Adjacent platform (footbridge)</option>
+            <option value="multi_track_overbridge">Across multiple platforms</option>
+            <option value="cross_concourse">Far concourse / bus gate</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="wiz-cancel-btn">Cancel</button>
+        <button type="button" class="btn btn-ghost hidden" id="wiz-back-btn">Back</button>
+        <button type="button" class="btn btn-aws" id="wiz-next-btn">Next</button>
+        <button type="submit" class="btn btn-aws hidden" id="wiz-submit-btn">Check My Connection</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="share-dialog" class="modal">
+    <h3>Share With Family Waiting at Station</h3>
+    <div id="share-card-body" class="share-card"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-frost" id="copy-wa-modal-btn">Copy WhatsApp Text</button>
+      <button type="button" class="btn btn-ghost" id="copy-share-btn">Copy Link</button>
+      <button type="button" class="btn btn-aws" id="close-share-btn">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="api-dialog" class="modal">
+    <form method="dialog" id="api-dialog-form">
+      <h3>Configure AWS API Gateway URL</h3>
+      <p class="muted">Leave blank for local mode, or paste your deployed <code>ap-southeast-2</code> API Gateway URL.</p>
+      <input type="url" id="api-base-input" placeholder="https://.../dev" />
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="api-reset-btn">Use Local</button>
+        <button type="submit" class="btn btn-aws">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
