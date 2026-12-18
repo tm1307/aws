@@ -154,44 +154,44 @@ function renderCurrentTrip() {
   document.getElementById("hero-status-text").textContent = labels[a.decision_state] || a.decision_state;
 
   const age = Math.round(t.ping_age_min);
-  const staleTag = state.offlineCached ? " · Cached offline" : age >= 25 ? " (Stale)" : "";
-  document.getElementById("staleness-pill").textContent = `Last update ${age} min ago${staleTag}`;
-  document.getElementById("deadline-pill").textContent = `Decide within ${a.latest_decision_min ?? 0} min`;
+  const staleTag = state.offlineCached ? " · Offline cache" : age >= 25 ? " · Stale" : "";
+  document.getElementById("staleness-pill").textContent = `Updated ${age}m ago${staleTag}`;
+  document.getElementById("deadline-pill").textContent = `Decide within ${a.latest_decision_min ?? 0}m`;
 
   const bestOption = selectTravelerOptions(t)[0];
   let headline;
   if (t.leg2_status === "CANCELLED") {
-    headline = `${t.leg2_train} is CANCELLED. ${bestOption ? `Take ${bestOption.headline}` : "Check station enquiry desk."}`;
+    headline = `${t.leg2_train} cancelled. ${bestOption ? `Take ${bestOption.headline}` : "Check station desk."}`;
   } else if (a.decision_state === "SAFE") {
-    headline = `Connection SAFE: ${a.catch_pct}% chance you catch ${t.leg2_train} at ${t.junction}.`;
+    headline = `${a.catch_pct}% chance to catch ${t.leg2_train} at ${t.junction}.`;
   } else {
-    headline = `${missPct}% chance you miss ${t.leg2_train}. ${bestOption ? `Take ${bestOption.headline}` : "Check backup services below."}`;
+    headline = `${missPct}% chance of missing ${t.leg2_train}. ${bestOption ? `Take ${bestOption.headline}` : "See backup below."}`;
   }
   document.getElementById("hero-headline").textContent = headline;
 
   const speedCap = pf.fog_speed_cap_kmh || 65;
   document.getElementById("hero-subline").textContent =
-    `${t.leg1_train} is +${a.expected_delay_min} min late (reported +${Math.round(t.reported_delay_min)}m, ${age}m stale); ` +
-    `fog (${Math.round(t.visibility_m)}m) is slowing trains to ~${speedCap} km/h. ${a.decision_reason}`;
+    `${t.leg1_train} ~+${a.expected_delay_min}m late (reported +${Math.round(t.reported_delay_min)}m, ${age}m ago) · ` +
+    `${Math.round(t.visibility_m)}m visibility caps speed at ${speedCap} km/h`;
 
   const repDelay = Math.round(t.reported_delay_min);
   const layMin = Math.round(t.scheduled_layover_min);
-  const naiveStatus = repDelay < layMin ? "Connection OK" : "Delayed past buffer";
+  const naiveStatus = repDelay < layMin ? "OK" : "Delayed";
   document.getElementById("hook-naive-text").textContent =
-    `Running +${repDelay}m late · ${layMin}m buffer -> ${naiveStatus}`;
+    `+${repDelay}m delay · ${layMin}m buffer -> ${naiveStatus}`;
   document.getElementById("hook-fogline-text").textContent =
     a.decision_state === "SAFE"
-      ? `${a.catch_pct}% catch odds -> Safe to stay on ${t.leg2_train}`
-      : `${missPct}% chance you miss ${t.leg2_train}${bestOption ? ` -> Take ${bestOption.headline}` : ""}`;
+      ? `${a.catch_pct}% catch odds -> Keep ${t.leg2_train}`
+      : `${missPct}% miss risk -> ${bestOption ? bestOption.headline : "Switch"}`;
 
   drawTimelineSvg(t);
 
   const rVal = Number(t.regret_ratio || a.regret_ratio || 3.5);
   document.getElementById("in-regret").value = rVal;
   document.getElementById("sens-label").textContent =
-    `${rVal >= 4.5 ? "Warn earlier" : rVal <= 2.5 ? "Fewer alerts" : "Balanced"} (threshold: ${a.optimal_miss_threshold_pct ?? 22}% miss risk)`;
+    `${rVal >= 4.5 ? "Earlier" : rVal <= 2.5 ? "Fewer alerts" : "Balanced"} · ${a.optimal_miss_threshold_pct ?? 22}% threshold`;
   document.getElementById("sens-explain").textContent =
-    `With ${rVal}:1 missed-vs-false-alarm cost, alerting beats waiting once P(miss) > ${a.optimal_miss_threshold_pct ?? 22}% (refined by staleness & cooldown).`;
+    `Alerts when miss risk exceeds ${a.optimal_miss_threshold_pct ?? 22}%.`;
 
   renderTravelerRecoveryCards(t);
 
@@ -294,15 +294,15 @@ function drawTimelineSvg(t) {
     `Train 1 arrival ${a.p10_delay_min}–${a.p90_delay_min}m late + ${a.transfer_mean_min}m walk vs Train 2 at +${leg2Time}m`;
 
   svg.innerHTML = `
-    <line x1="${padL}" y1="54" x2="${w - padR}" y2="54" stroke="#2c3b4c" stroke-width="4" stroke-linecap="round" />
-    <rect x="${xP10.toFixed(1)}" y="44" width="${Math.max(10, xP90 - xP10).toFixed(1)}" height="20" rx="6" fill="rgba(56, 189, 248, 0.3)" stroke="#38bdf8" stroke-width="1.5" />
-    <rect x="${xP50.toFixed(1)}" y="49" width="${Math.max(8, xWalkEnd - xP50).toFixed(1)}" height="10" rx="4" fill="rgba(255, 153, 0, 0.8)" />
-    <circle cx="${xP50.toFixed(1)}" cy="54" r="6" fill="#38bdf8" stroke="#fff" stroke-width="1.5" />
-    <line x1="${xLeg2.toFixed(1)}" y1="20" x2="${xLeg2.toFixed(1)}" y2="88" stroke="${t.leg2_status === "CANCELLED" ? "#ef4444" : "#f8fafc"}" stroke-width="2" stroke-dasharray="4 3" />
-    <text x="${xLeg2.toFixed(1)}" y="14" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="700">Train 2 (+${leg2Time}m)</text>
-    <line x1="${xBackup.toFixed(1)}" y1="30" x2="${xBackup.toFixed(1)}" y2="82" stroke="#22c55e" stroke-width="2" />
-    <text x="${Math.min(w - 60, xBackup).toFixed(1)}" y="102" text-anchor="middle" fill="#86efac" font-size="10" font-weight="700">Backup (+${backupDep}m)</text>
-    <text x="${xP50.toFixed(1)}" y="84" text-anchor="middle" fill="#bae6fd" font-size="10">T1 Median (+${a.p50_delay_min}m) + ${a.transfer_mean_min}m walk</text>
+    <line x1="${padL}" y1="54" x2="${w - padR}" y2="54" stroke="#e4e4e7" stroke-width="4" stroke-linecap="round" />
+    <rect x="${xP10.toFixed(1)}" y="44" width="${Math.max(10, xP90 - xP10).toFixed(1)}" height="20" rx="5" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5" />
+    <rect x="${xP50.toFixed(1)}" y="49" width="${Math.max(8, xWalkEnd - xP50).toFixed(1)}" height="10" rx="3" fill="#ea580c" />
+    <circle cx="${xP50.toFixed(1)}" cy="54" r="5.5" fill="#18181b" stroke="#ffffff" stroke-width="1.5" />
+    <line x1="${xLeg2.toFixed(1)}" y1="20" x2="${xLeg2.toFixed(1)}" y2="86" stroke="${t.leg2_status === "CANCELLED" ? "#b91c1c" : "#18181b"}" stroke-width="2" stroke-dasharray="4 3" />
+    <text x="${xLeg2.toFixed(1)}" y="14" text-anchor="middle" fill="#18181b" font-size="10.5" font-weight="700">Train 2 (+${leg2Time}m)</text>
+    <line x1="${xBackup.toFixed(1)}" y1="30" x2="${xBackup.toFixed(1)}" y2="80" stroke="#15803d" stroke-width="2" />
+    <text x="${Math.min(w - 60, xBackup).toFixed(1)}" y="100" text-anchor="middle" fill="#15803d" font-size="10" font-weight="700">Backup (+${backupDep}m)</text>
+    <text x="${xP50.toFixed(1)}" y="84" text-anchor="middle" fill="#52525b" font-size="10">Median +${a.p50_delay_min}m · ${a.transfer_mean_min}m walk</text>
   `;
 }
 
@@ -332,18 +332,18 @@ function drawCorridorSvg(t) {
       if (showLabel) lastLabelX = bx;
       const anchor = i === 0 ? "start" : i === blocks.length - 1 ? "end" : "middle";
       return `
-        <circle cx="${bx.toFixed(1)}" cy="${lineY}" r="5" fill="${passed ? "#38bdf8" : "#1f2937"}" stroke="${passed ? "#bae6fd" : "#64748b"}" stroke-width="2" />
-        ${showLabel ? `<text x="${bx.toFixed(1)}" y="${lineY + 20}" text-anchor="${anchor}" fill="#f8fafc" font-size="10.5" font-weight="600">${escapeHtml(b.code)}</text><text x="${bx.toFixed(1)}" y="${lineY + 33}" text-anchor="${anchor}" fill="#cbd5e1" font-size="9">${b.km}km</text>` : ""}
+        <circle cx="${bx.toFixed(1)}" cy="${lineY}" r="5" fill="${passed ? "#18181b" : "#ffffff"}" stroke="${passed ? "#18181b" : "#a1a1aa"}" stroke-width="2" />
+        ${showLabel ? `<text x="${bx.toFixed(1)}" y="${lineY + 20}" text-anchor="${anchor}" fill="#18181b" font-size="10.5" font-weight="600">${escapeHtml(b.code)}</text><text x="${bx.toFixed(1)}" y="${lineY + 33}" text-anchor="${anchor}" fill="#71717a" font-size="9">${b.km}km</text>` : ""}
       `;
     })
     .join("");
   const labelX = Math.max(105, Math.min(w - 105, xMean));
   svg.innerHTML = `
-    <line x1="${padL}" y1="${lineY}" x2="${w - padR}" y2="${lineY}" stroke="#2c3b4c" stroke-width="4" stroke-linecap="round" />
-    <line x1="${padL}" y1="${lineY}" x2="${xMean.toFixed(1)}" y2="${lineY}" stroke="#38bdf8" stroke-width="4" stroke-linecap="round" />
-    <rect x="${x10.toFixed(1)}" y="${lineY - 9}" width="${Math.max(10, x90 - x10).toFixed(1)}" height="18" rx="9" fill="rgba(255, 153, 0, 0.25)" stroke="#ff9900" stroke-width="1.5" />
-    <circle cx="${xMean.toFixed(1)}" cy="${lineY}" r="6.5" fill="#ff9900" stroke="#fff" stroke-width="1.5" />
-    <text x="${labelX.toFixed(1)}" y="15" text-anchor="middle" fill="#ffd080" font-size="10.5" font-weight="700">Est: ${meanKm.toFixed(0)}km (P10-P90: ${p10.toFixed(0)}-${p90.toFixed(0)}km)</text>
+    <line x1="${padL}" y1="${lineY}" x2="${w - padR}" y2="${lineY}" stroke="#e4e4e7" stroke-width="4" stroke-linecap="round" />
+    <line x1="${padL}" y1="${lineY}" x2="${xMean.toFixed(1)}" y2="${lineY}" stroke="#18181b" stroke-width="4" stroke-linecap="round" />
+    <rect x="${x10.toFixed(1)}" y="${lineY - 9}" width="${Math.max(10, x90 - x10).toFixed(1)}" height="18" rx="9" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5" />
+    <circle cx="${xMean.toFixed(1)}" cy="${lineY}" r="6.5" fill="#ea580c" stroke="#ffffff" stroke-width="1.5" />
+    <text x="${labelX.toFixed(1)}" y="15" text-anchor="middle" fill="#9a3412" font-size="10.5" font-weight="700">Est: ${meanKm.toFixed(0)}km (P10-P90: ${p10.toFixed(0)}-${p90.toFixed(0)}km)</text>
     ${nodes}
   `;
 }
@@ -607,8 +607,8 @@ function wireEvents() {
     const txt = t?.briefing?.whatsapp_text || document.getElementById("hero-headline").textContent;
     await navigator.clipboard?.writeText(txt).catch(() => {});
     const btn = document.getElementById("whatsapp-btn");
-    btn.textContent = "✓ Copied WhatsApp Text";
-    setTimeout(() => { btn.textContent = "💬 Copy WhatsApp Update"; }, 1600);
+    btn.textContent = "Copied";
+    setTimeout(() => { btn.textContent = "WhatsApp text"; }, 1600);
   };
 
   document.getElementById("blackout-btn").onclick = async () => {
