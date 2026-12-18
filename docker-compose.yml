@@ -1,0 +1,12 @@
+services:
+  localstack:
+    image: localstack/localstack:3.8
+    container_name: fogline-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=dynamodb,sns,events,lambda,apigateway
+      - DEFAULT_REGION=ap-southeast-2
+      - DEBUG=0
+    volumes:
+      - "./.localstack:/var/lib/localstack"

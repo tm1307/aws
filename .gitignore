@@ -1,0 +1,29 @@
+# Secrets & AWS environment
+.env
+.env.*
+!.env.example
+.aws/
+samconfig.toml
+frontend/config.json
+packaged.yaml
+
+# Local runtime & database artifacts
+data/
+*.db
+*.sqlite3
+.localstack/
+.aws-sam/
+.lambda_build/
+
+# Build & caches
+dist/
+node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS & editor files
+.DS_Store
+*.swp
+PROJECT_SUMMARY.md
+AGENTS.md

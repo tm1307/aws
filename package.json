@@ -1,0 +1,16 @@
+{
+  "name": "fogline-aws",
+  "version": "1.0.0",
+  "description": "FogLine (Fog Mode): Probabilistic Winter Rail Connection Guard on AWS",
+  "scripts": {
+    "dev": "python3 backend/local_server.py",
+    "build": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});fs.cpSync('frontend','dist',{recursive:true});console.log('Built frontend to dist/')\"",
+    "package:lambda": "python3 -c \"import shutil; from pathlib import Path; b=Path('.lambda_build'); shutil.rmtree(b, ignore_errors=True); shutil.copytree('backend', b/'backend', ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'tests', 'local_server.py')); print('Packaged backend into .lambda_build/')\"",
+    "test:backend": "python3 -m unittest discover -s backend/tests -v",
+    "test:e2e": "python3 scripts/verify_e2e.py",
+    "test": "npm run test:backend && npm run test:e2e"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
