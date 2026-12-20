@@ -29,6 +29,12 @@ STATIONS: Dict[str, Dict[str, Any]] = {
     "BWN": {"name": "Barddhaman Jn", "lat": 23.2546, "lon": 87.8686, "platforms": 8},
     "ASN": {"name": "Asansol Jn", "lat": 23.6889, "lon": 86.9791, "platforms": 7},
     "DHN": {"name": "Dhanbad Jn", "lat": 23.7957, "lon": 86.4304, "platforms": 8},
+    "KOTA": {"name": "Kota Jn", "lat": 25.2229, "lon": 75.8812, "platforms": 6},
+    "MTJ": {"name": "Mathura Jn", "lat": 27.4765, "lon": 77.6744, "platforms": 9},
+    "AGC": {"name": "Agra Cantt", "lat": 27.1579, "lon": 77.9896, "platforms": 6},
+    "ZRH": {"name": "Zurich HB", "lat": 47.3779, "lon": 8.5402, "platforms": 26},
+    "MUC": {"name": "Munich Hbf", "lat": 48.1402, "lon": 11.5583, "platforms": 32},
+    "BER": {"name": "Berlin Hbf", "lat": 52.5251, "lon": 13.3694, "platforms": 14},
 }
 
 

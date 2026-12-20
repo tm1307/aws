@@ -6,6 +6,7 @@ import hmac
 import math
 import os
 import random
+import re
 import secrets
 import time
 from typing import Any, Dict, Optional
@@ -113,6 +114,8 @@ def _sync_particle_filter(
             num_particles=400,
         )
         pf.elapsed_min = float(trip.get("initial_elapsed_min", 200.0))
+        init_km = float(trip.get("initial_observed_km", pf.total_km * 0.62))
+        pf.positions = [max(0.0, min(pf.total_km, init_km + pf.rng.gauss(0.0, 5.0))) for _ in range(pf.n)]
 
     if advance_dt_min is not None and advance_dt_min > 0:
         pf.step_advance(advance_dt_min, trip["visibility_m"])
@@ -138,6 +141,85 @@ def _is_demo_authorized(event: Dict[str, Any]) -> bool:
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     provided = str(headers.get("x-demo-key", ""))
     return bool(provided) and hmac.compare_digest(provided, expected)
+
+
+def _extract_station_code(label: str, fallback: str) -> str:
+    m = re.search(r"\(([A-Za-z0-9]{2,6})\)", label or "")
+    if m:
+        return m.group(1).upper()
+    letters = re.sub(r"[^A-Za-z]", "", label or "")
+    return letters[:4].upper() if letters else fallback
+
+
+def _resolve_custom_corridor(cleaned: Dict[str, Any]) -> Dict[str, Any]:
+    """Match a custom junction to an existing corridor preset or synthesize clean route metadata."""
+    junc_label = cleaned.get("junction", "Kanpur Central (CNB)")
+    j_code = _extract_station_code(junc_label, "JNC")
+    for preset in CORRIDOR_PRESETS.values():
+        if preset["junction_code"].upper() == j_code or j_code in preset["junction"].upper():
+            base = dict(preset)
+            orig = cleaned.get("leg1_origin") or base["leg1_origin"]
+            dest = cleaned.get("destination") or base["destination"]
+            return {
+                **base,
+                "leg1_origin": orig,
+                "origin_code": _extract_station_code(orig, base["origin_code"]),
+                "junction": junc_label,
+                "junction_code": base["junction_code"],
+                "destination": dest,
+                "dest_code": _extract_station_code(dest, base["dest_code"]),
+            }
+
+    orig = cleaned.get("leg1_origin") or "Origin Station"
+    dest = cleaned.get("destination") or "Destination"
+    o_code = _extract_station_code(orig, "ORG")
+    d_code = _extract_station_code(dest, "DST")
+    return {
+        "passenger_label": cleaned.get("passenger_label", "Custom Trip"),
+        "leg1_origin": orig,
+        "origin_code": o_code,
+        "junction": junc_label,
+        "junction_code": j_code,
+        "destination": dest,
+        "dest_code": d_code,
+        "total_km": 240.0,
+        "scheduled_run_min": 165.0,
+        "initial_elapsed_min": 120.0,
+        "initial_observed_km": 152.0,
+        "block_stations": [
+            {"code": o_code, "name": orig.split("(")[0].strip(), "km": 0},
+            {"code": "MID", "name": "Midpoint Signal", "km": 120},
+            {"code": j_code, "name": junc_label.split("(")[0].strip(), "km": 240},
+        ],
+        "scheduled_layover_min": 40,
+        "reported_delay_min": 18,
+        "ping_age_min": 22,
+        "visibility_m": 180,
+        "platform_change": "adjacent_footbridge",
+        "mobility_profile": "solo_light",
+        "rescue_services": [
+            {
+                "service_number": f"{j_code}-EXP-1",
+                "service_name": f"Next Express to {dest.split('(')[0].strip()}",
+                "departure_offset_after_leg2_min": 35,
+                "platform": "PF 2",
+                "platform_change": "adjacent_footbridge",
+                "availability": "Seats open",
+                "seats_available": 24,
+                "status": "RUNNING",
+            },
+            {
+                "service_number": f"{j_code}-COACH-2",
+                "service_name": f"Intercity Coach -> {d_code}",
+                "departure_offset_after_leg2_min": 65,
+                "platform": "Station Gate 1",
+                "platform_change": "cross_concourse",
+                "availability": "Confirmed",
+                "seats_available": 18,
+                "status": "RUNNING",
+            },
+        ],
+    }
 
 
 def _evaluate_and_persist(
@@ -454,7 +536,7 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
                 source = str(body.get("source", "LIVE_SIMULATOR"))[:60]
                 bypass_cd = demo_auth and bool(body.get("bypass_cooldown", False))
             else:
-                base = dict(CORRIDOR_PRESETS["delhi_kanpur_fog"])
+                base = _resolve_custom_corridor(cleaned)
                 new_id = f"trip-{secrets.token_hex(6)}"
                 trip = {
                     **base,
@@ -468,7 +550,7 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
                     "last_alert_epoch": 0.0,
                     "consecutive_safe_ticks": 0,
                     "title": cleaned.get("title")
-                    or f"{cleaned.get('leg1_origin', 'Origin')} -> {cleaned.get('junction', 'Junction')} -> {cleaned.get('destination', 'Dest')}",
+                    or f"{base['leg1_origin']} -> {cleaned.get('junction', base['junction'])} -> {base['destination']}",
                     "rescue_services": cleaned.get("rescue_services") or base["rescue_services"],
                 }
                 expected_ver = None

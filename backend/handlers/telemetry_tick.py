@@ -6,8 +6,11 @@ import json
 import os
 from typing import Any, Dict, List
 
+from backend.core.rail_catalog import CORRIDOR_PRESETS
 from backend.core.store import ConflictError, get_store
 from backend.handlers.trip_api import _evaluate_and_persist
+
+_PRESET_BY_ID = {p["trip_id"]: p for p in CORRIDOR_PRESETS.values()}
 
 
 def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None) -> Dict[str, Any]:
@@ -33,9 +36,20 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
             if not latest:
                 break
             expected_ver = int(latest.get("version", 1))
+            next_age = min(480.0, float(latest.get("ping_age_min", 0.0)) + delta_min)
+            obs_km = None
+            adv_dt = delta_min
+
+            # Keep public demo presets cycling realistically on scheduled background ticks
+            preset = _PRESET_BY_ID.get(tid)
+            if preset and next_age > float(preset["ping_age_min"]) + 15.0:
+                next_age = float(preset["ping_age_min"])
+                obs_km = float(preset.get("initial_observed_km", 220.0))
+                adv_dt = None
+
             updated = {
                 **latest,
-                "ping_age_min": min(480.0, float(latest.get("ping_age_min", 0.0)) + delta_min),
+                "ping_age_min": next_age,
             }
             try:
                 result = _evaluate_and_persist(
@@ -43,7 +57,8 @@ def lambda_handler(event: Dict[str, Any], context: Any = None, store: Any = None
                     updated,
                     source="SQS_WORKER_TICK" if "Records" in event else "EVENTBRIDGE_SCHEDULE",
                     expected_version=expected_ver,
-                    advance_dt_min=delta_min,
+                    observed_km=obs_km,
+                    advance_dt_min=adv_dt,
                     allow_external_notify=(
                         not os.environ.get("DEMO_DISPATCH_KEY")
                         or os.environ.get("ALLOW_SCHEDULED_ALERTS", "false").lower() == "true"

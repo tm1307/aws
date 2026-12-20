@@ -307,11 +307,11 @@ function drawTimelineSvg(t) {
     <rect x="${xP10.toFixed(1)}" y="44" width="${Math.max(10, xP90 - xP10).toFixed(1)}" height="20" rx="5" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5" />
     <rect x="${xP50.toFixed(1)}" y="49" width="${Math.max(8, xWalkEnd - xP50).toFixed(1)}" height="10" rx="3" fill="#ea580c" />
     <circle cx="${xP50.toFixed(1)}" cy="54" r="5.5" fill="#18181b" stroke="#ffffff" stroke-width="1.5" />
-    <line x1="${xLeg2.toFixed(1)}" y1="20" x2="${xLeg2.toFixed(1)}" y2="86" stroke="${t.leg2_status === "CANCELLED" ? "#b91c1c" : "#18181b"}" stroke-width="2" stroke-dasharray="4 3" />
+    <line x1="${xLeg2.toFixed(1)}" y1="20" x2="${xLeg2.toFixed(1)}" y2="73" stroke="${t.leg2_status === "CANCELLED" ? "#b91c1c" : "#18181b"}" stroke-width="2" stroke-dasharray="4 3" />
     <text x="${xLeg2.toFixed(1)}" y="14" text-anchor="middle" fill="#18181b" font-size="10.5" font-weight="700">Train 2 (+${leg2Time}m)</text>
-    <line x1="${xBackup.toFixed(1)}" y1="30" x2="${xBackup.toFixed(1)}" y2="80" stroke="#15803d" stroke-width="2" />
-    <text x="${Math.min(w - 60, xBackup).toFixed(1)}" y="100" text-anchor="middle" fill="#15803d" font-size="10" font-weight="700">Backup (+${backupDep}m)</text>
-    <text x="${xP50.toFixed(1)}" y="84" text-anchor="middle" fill="#52525b" font-size="10">Median +${a.p50_delay_min}m · ${a.transfer_mean_min}m walk</text>
+    <line x1="${xBackup.toFixed(1)}" y1="28" x2="${xBackup.toFixed(1)}" y2="76" stroke="#15803d" stroke-width="2" />
+    <text x="${Math.min(w - 60, xBackup).toFixed(1)}" y="96" text-anchor="middle" fill="#15803d" font-size="10" font-weight="700">Backup (+${backupDep}m)</text>
+    <text x="${xP50.toFixed(1)}" y="88" text-anchor="middle" fill="#52525b" font-size="10">Median +${a.p50_delay_min}m · ${a.transfer_mean_min}m walk</text>
   `;
 }
 
@@ -550,28 +550,55 @@ function wireWizard() {
   document.getElementById("wiz-next-btn").onclick = () => setStep(Math.min(3, state.wizStep + 1));
   document.getElementById("wizard-form").onsubmit = async (e) => {
     e.preventDefault();
-    const res = await apiFetch("/api/trips/evaluate", {
-      method: "POST",
-      body: JSON.stringify({
+    const submitBtn = document.getElementById("wiz-submit-btn");
+    const origBtnText = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Checking...";
+    try {
+      const originVal = document.getElementById("w-origin").value.trim();
+      const destVal = document.getElementById("w-dest").value.trim();
+      const payload = {
         leg1_train: document.getElementById("w-leg1").value.trim() || "12004 Shatabdi Express",
         junction: document.getElementById("w-junction").value.trim() || "Kanpur Central (CNB)",
         leg2_train: document.getElementById("w-leg2").value.trim() || "12180 Intercity",
         scheduled_layover_min: Number(document.getElementById("w-layover").value || 40),
+        reported_delay_min: Number(document.getElementById("w-delay").value || 18),
         mobility_profile: document.getElementById("w-mobility").value,
         platform_change: document.getElementById("w-platform").value,
-        leg1_origin: "Origin",
-        destination: "Destination",
-        reported_delay_min: 18,
         ping_age_min: 22,
         visibility_m: 180,
-      }),
-    });
-    state.selectedTripId = res.trip.trip_id;
-    state.shareToken = res.trip.share_token;
-    state.trips.unshift(res.trip);
-    dlg.close();
-    await loadAll();
+      };
+      if (originVal) payload.leg1_origin = originVal;
+      if (destVal) payload.destination = destVal;
+      const res = await apiFetch("/api/trips/evaluate", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      state.selectedTripId = res.trip.trip_id;
+      state.shareToken = res.trip.share_token;
+      state.trips.unshift(res.trip);
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}?trip=${encodeURIComponent(state.selectedTripId)}&token=${encodeURIComponent(state.shareToken)}`
+      );
+      dlg.close();
+      await loadAll();
+    } catch (err) {
+      document.getElementById("health-pill").textContent = `Error: ${err.message}`;
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origBtnText;
+    }
   };
+}
+
+async function runSafe(fn) {
+  try {
+    await fn();
+  } catch (err) {
+    document.getElementById("health-pill").textContent = `Notice: ${err.message}`;
+  }
 }
 
 function wireEvents() {
@@ -621,7 +648,7 @@ function wireEvents() {
     setTimeout(() => { btn.textContent = "WhatsApp text"; }, 1600);
   };
 
-  document.getElementById("blackout-btn").onclick = async () => {
+  document.getElementById("blackout-btn").onclick = () => runSafe(async () => {
     const t = currentTrip();
     if (!t) return;
     await apiFetch(`/api/trips/${encodeURIComponent(t.trip_id)}/tick`, {
@@ -629,9 +656,9 @@ function wireEvents() {
       body: JSON.stringify({ delta_min: 10 }),
     });
     await loadAll();
-  };
+  });
 
-  document.getElementById("ping-btn").onclick = async () => {
+  document.getElementById("ping-btn").onclick = () => runSafe(async () => {
     const t = currentTrip();
     if (!t) return;
     const pf = t.filter_diagnostics || {};
@@ -641,9 +668,9 @@ function wireEvents() {
       body: JSON.stringify({ observed_km: nextKm }),
     });
     await loadAll();
-  };
+  });
 
-  document.getElementById("weather-btn").onclick = async () => {
+  document.getElementById("weather-btn").onclick = () => runSafe(async () => {
     const t = currentTrip();
     if (!t) return;
     const { weather } = await apiFetch(`/api/weather/${encodeURIComponent(t.junction_code || "CNB")}`);
@@ -653,15 +680,15 @@ function wireEvents() {
     });
     document.getElementById("weather-btn").textContent = `${weather.visibility_m}m (${weather.temperature_c}°C)`;
     await loadAll();
-  };
+  });
 
-  document.getElementById("sweep-btn").onclick = async () => {
+  document.getElementById("sweep-btn").onclick = () => runSafe(async () => {
     await apiFetch("/api/eventbridge/sweep", { method: "POST" });
     await loadAll();
-  };
+  });
 
-  document.getElementById("replay-btn").onclick = runFogReplay;
-  document.getElementById("refresh-audit-btn").onclick = loadAudit;
+  document.getElementById("replay-btn").onclick = () => runSafe(runFogReplay);
+  document.getElementById("refresh-audit-btn").onclick = () => runSafe(loadAudit);
 
   const submitFeedback = async (caught) => {
     const t = currentTrip();
@@ -696,7 +723,11 @@ function wireEvents() {
   document.getElementById("copy-share-btn").onclick = async () => {
     const t = currentTrip();
     const tok = t?.share_token ? `&token=${encodeURIComponent(t.share_token)}` : "";
-    await navigator.clipboard?.writeText(`${window.location.origin}/?trip=${encodeURIComponent(state.selectedTripId)}${tok}`).catch(() => {});
+    const shareUrl = `${window.location.origin}${window.location.pathname}?trip=${encodeURIComponent(state.selectedTripId)}${tok}`;
+    await navigator.clipboard?.writeText(shareUrl).catch(() => {});
+    const btn = document.getElementById("copy-share-btn");
+    btn.textContent = "Copied";
+    setTimeout(() => { btn.textContent = "Copy Link"; }, 1400);
   };
 
   const apiDlg = document.getElementById("api-dialog");

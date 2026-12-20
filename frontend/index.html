@@ -259,9 +259,16 @@
         <option value="Asansol Jn (ASN)">
         <option value="Mathura Jn (MTJ)">
         <option value="New Delhi (NDLS)">
+        <option value="Lucknow Jn (LJN)">
+        <option value="Zurich HB (ZRH)">
+        <option value="Munich Hbf (MUC)">
+        <option value="Berlin Hbf (BER)">
       </datalist>
 
       <div class="wiz-step" id="wiz-step-1">
+        <label>Origin Station
+          <input type="text" id="w-origin" list="station-suggestions" placeholder="e.g. New Delhi (NDLS)" />
+        </label>
         <label>First Train (Leg 1)
           <input type="text" id="w-leg1" list="train-suggestions" placeholder="e.g. 12004 Shatabdi Express" required />
         </label>
@@ -274,8 +281,14 @@
         <label>Connecting Train (Leg 2)
           <input type="text" id="w-leg2" placeholder="e.g. 12180 Agra Intercity" required />
         </label>
+        <label>Final Destination
+          <input type="text" id="w-dest" list="station-suggestions" placeholder="e.g. Lucknow Jn (LJN)" />
+        </label>
         <label>Scheduled Layover (minutes)
           <input type="number" id="w-layover" min="5" max="180" value="40" required />
+        </label>
+        <label>Reported Leg 1 Delay (minutes)
+          <input type="number" id="w-delay" min="0" max="240" value="18" required />
         </label>
       </div>
 

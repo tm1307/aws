@@ -169,6 +169,58 @@ class HandlerTests(unittest.TestCase):
         )
         self.assertEqual(redir["statusCode"], 302)
 
+    def test_custom_corridor_matching_and_preset_tick_wraparound(self) -> None:
+        zrh_trip = json.loads(
+            trip_api(
+                {
+                    "rawPath": "/api/trips/evaluate",
+                    "requestContext": {"http": {"method": "POST"}},
+                    "body": json.dumps(
+                        {
+                            "leg1_origin": "Zurich HB (ZRH)",
+                            "leg1_train": "EC 195",
+                            "junction": "Munich Hbf (MUC)",
+                            "leg2_train": "ICE 504",
+                            "destination": "Berlin Hbf (BER)",
+                            "scheduled_layover_min": 35,
+                            "reported_delay_min": 16,
+                        }
+                    ),
+                },
+                store=self.store,
+            )["body"]
+        )["trip"]
+        self.assertEqual(zrh_trip["junction_code"], "MUC")
+        self.assertEqual(zrh_trip["block_stations"][-1]["code"], "MUC")
+        self.assertGreater(zrh_trip["filter_diagnostics"]["pos_mean_km"], 50.0)
+        self.assertNotIn("12420", [r["service_number"] for r in zrh_trip["rescue_services"]])
+
+        cdg_trip = json.loads(
+            trip_api(
+                {
+                    "rawPath": "/api/trips/evaluate",
+                    "requestContext": {"http": {"method": "POST"}},
+                    "body": json.dumps(
+                        {
+                            "leg1_train": "12057 Jan Shatabdi",
+                            "junction": "Chandigarh (CDG)",
+                            "leg2_train": "52453 Himalayan Queen",
+                        }
+                    ),
+                },
+                store=self.store,
+            )["body"]
+        )["trip"]
+        self.assertEqual(cdg_trip["junction_code"], "CDG")
+        self.assertIn("14795", [r["service_number"] for r in cdg_trip["rescue_services"]])
+
+        # Preset trip ping_age_min wraps cleanly instead of climbing to 480m indefinitely
+        clear = self.store.get_trip("trip-clear-04")
+        self.store.save_trip({**clear, "ping_age_min": 16.0})
+        tick_worker({"Records": [{"body": json.dumps({"trip_ids": ["trip-clear-04"], "delta_min": 5.0})}]}, store=self.store)
+        refreshed = self.store.get_trip("trip-clear-04")
+        self.assertEqual(refreshed["ping_age_min"], 2.0)
+
     def test_cedar_guardrails_and_strands_briefing(self) -> None:
         from backend.core.cedar_guardrails import CedarGuardrailEngine
 
